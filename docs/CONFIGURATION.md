@@ -84,8 +84,8 @@ Leave these values at their defaults unless diagnosing a specific condition. Che
 | `cornered_reprobe` | — | 60; ≥1, retry unknown codec identification |
 | `stream_map_timeout` | — | 15; ≥1 |
 | `ffprobe_min_bytes` | — | 500000 bytes; ≥1 |
-| `epg_poll_interval` | — | 120; ≥5 seconds (Setup displays minutes) |
-| `epg_parse_deadline` | `XC_EPG_PARSE_DEADLINE` | 30; ≥1, runtime XMLTV parsing |
+| `epg_poll_interval` | `XC_EPG_POLL_INTERVAL` | 120; ≥5 seconds (Setup displays minutes). At 120 a remote guide is downloaded once an hour |
+| `epg_parse_deadline` | `XC_EPG_PARSE_DEADLINE` | 300; ≥1, runtime XMLTV parsing. A saved 30, the earlier default, counts as 300 |
 | `epg_stop_title_grace_secs` | — | 15; ≥0, stop message only |
 | `file_settle_secs` | `XC_SETTLE_SECS` | 3; ≥0 |
 | `file_settle_poll` | `XC_SETTLE_POLL` | 0.5; ≥0.05 |

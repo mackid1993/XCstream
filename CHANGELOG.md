@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Added movies, episodes and catch-up, passed straight from the provider to the player with skipping. Each takes a tuner and has one connection to the provider, never two. See [integrations](docs/INTEGRATIONS.md#xtream-players).
+- Added an Xtream login for players, for an Xtream or an M3U source, on both ports.
+- Everyone who watches the same lineup channel shares one tuner and one provider connection. HDHomeRun and Direct are unchanged.
+- Added terminal pages for live (`L`), VOD (`V`) and catch-up (`C`).
+- The playlist has the names of Xtream groups, catch-up tags and movies that play as movies. Commas and single quotes in M3U attributes are read.
+- The Janitor leaves the FFmpeg processes of another running XCstream alone.
+- Large guides get 300 seconds instead of 30. A remote guide is downloaded once an hour while the check interval is at its default.
+- Empty `XC_` variables count as not set. More settings have a variable.
+- Direct accepts UTF-8 names. The RAM buffer never uses a `/tmp` that is on disk.
+
 ## XCstream v0.10.0-beta
 
 - Reduced CPU work in the MPEG-TS timing observer while preserving the existing recovery decisions. See [paired measurements](docs/QUALIFICATION.md).

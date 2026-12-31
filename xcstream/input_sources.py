@@ -5,6 +5,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import ssl
 import tempfile
@@ -19,6 +20,9 @@ from xcstream import __version__
 
 TIMEOUT = 5
 DEADLINE = 30
+GUIDE_DEADLINE = 300  # a large guide takes minutes; silence still ends it after TIMEOUT
+GUIDE_INTERVAL = 3600  # seconds between downloads of a guide, unless the check interval was changed
+_GUIDES = {}  # cache file -> (when it was downloaded, its identity)
 MAX_INPUT = 128 * 1024 * 1024
 LARGE_GUIDE_BYTES = 128 * 1024 * 1024  # Setup advisory only; XMLTV is not size-capped.
 LARGE_PLAYLIST_BYTES = 128 * 1024 * 1024  # Setup advisory only; M3U is not size-capped.
@@ -240,15 +244,16 @@ def open_http(url, *, method='GET', headers=None, deadline=None):
     raise ValueError('Too many upstream redirects')
 
 
-def download(url, *, limit=MAX_INPUT, diagnostics=None):
+def download(url, *, limit=MAX_INPUT, diagnostics=None, seconds=None):
     check_input_cancelled()
     metrics = diagnostics if diagnostics is not None else {}
     metrics.clear()
     if not FETCH_SLOTS.acquire(blocking=False): raise InputDownloadError('Input fetch capacity reached', kind='capacity')
+    seconds = DEADLINE if seconds is None else seconds
     started = time.monotonic()
     data = bytearray()
     try:
-        with open_http(url, headers={'User-Agent': f'XCstream/{__version__}'}, deadline=started+DEADLINE) as response:
+        with open_http(url, headers={'User-Agent': f'XCstream/{__version__}'}, deadline=started+seconds) as response:
             encoding = response.getheader('Content-Encoding', 'identity')
             content_type = response.getheader('Content-Type', '').split(';', 1)[0].strip().lower()
             metrics.update(status=response.status,
@@ -262,7 +267,7 @@ def download(url, *, limit=MAX_INPUT, diagnostics=None):
             if size and (not size.isdecimal() or (limit is not None and int(size) > limit)): raise InputDownloadError('Input exceeds download limit', kind='size-limit')
             while True:
                 check_input_cancelled()
-                if time.monotonic() - started > DEADLINE: raise InputDownloadError('Input download deadline exceeded', kind='timeout')
+                if time.monotonic() - started > seconds: raise InputDownloadError('Input download deadline exceeded', kind='timeout')
                 chunk = response.read1(65536 if limit is None else min(65536, limit + 1 - len(data)))
                 check_input_cancelled()
                 if not chunk: break
@@ -419,10 +424,15 @@ def live_playlist(cfg, *, diagnostics=None):
             name = sid
         logo = item.get('stream_icon')
         if not isinstance(logo, str): logo = ''
+        # Only as a whole part of the address: a short login can be in any other word.
         decoded = unquote(logo)
-        if cfg.xtream_password in decoded or cfg.xtream_username in decoded: logo = ''
+        parts = re.split(r'[/?&=:@]', decoded)
+        if any(x in parts or (re.search(r'[/?&=:@]', x) and x in decoded)
+               for x in (cfg.xtream_password, cfg.xtream_username)): logo = ''
+        days = str(item.get('tv_archive_duration') or 0).partition('.')[0] if str(item.get('tv_archive') or 0) == '1' else '0'
+        catchup = f' catchup="xc" catchup-days="{days}"' if days.isdecimal() and int(days) and occurrence == 1 else ''
         lines += [f'#EXTINF:-1 tvg-chno="{channel}" tvg-id="{clean(item.get("epg_channel_id"))}" '
-                  f'tvg-logo="{clean(logo)}" group-title="{clean(item.get("category_id"))}",{name}',
+                  f'tvg-logo="{clean(logo)}" group-title="{clean(item.get("category_id"))}"{catchup},{name}',
                   media_url(cfg, 'live', sid, 'ts')]
     if diagnostics is not None:
         diagnostics['catalog_counts'] = (duplicates, unnamed, skipped)
@@ -489,12 +499,18 @@ def resolve_input(cfg, kind, directory, validate, warn=lambda message: None, *, 
             raise ValueError(f'{kind.upper()} changed during validation')
         return ValidatedInput(path, before, result)
 
+    if kind == 'xml' and reuse:
+        # Without this a guide of 200 MB is downloaded and read every two minutes.
+        every = GUIDE_INTERVAL if getattr(cfg, 'epg_poll_interval', 120) == 120 else 0
+        when, known = _GUIDES.get(destination, (0, None))
+        if known and known == _input_identity(destination) and time.monotonic() - when < every:
+            return destination
     temporary = None
     metrics = {}
     stage = 'download'
     try:
         if kind == 'xml':
-            data = download(xtream_url(cfg, 'xmltv.php') if xtream else value, limit=None, diagnostics=metrics)
+            data = download(xtream_url(cfg, 'xmltv.php') if xtream else value, limit=None, diagnostics=metrics, seconds=GUIDE_DEADLINE)
         elif xtream:
             if diagnostics is not None: diagnostics.clear()
             authenticate_xtream(cfg)
@@ -534,6 +550,7 @@ def resolve_input(cfg, kind, directory, validate, warn=lambda message: None, *, 
             else:
                 parsed = None
         check_input_cancelled()
+        if kind == 'xml' and reuse: _GUIDES[destination] = (time.monotonic(), _input_identity(destination))
         return parsed or destination
     except (ValueError, OSError, TypeError, KeyError, ET.ParseError) as exc:
         check_input_cancelled()

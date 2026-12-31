@@ -9,6 +9,16 @@ Use the addresses printed after Setup. Substitute the server's reachable hostnam
 | HDHomeRun client | `http://localhost:5004` | Enable HDHomeRun and supply a lineup. Inspect `/discover.json` and `/lineup.json` on this port. Keep the device identity file when moving hosts. |
 | Monitoring | `http://localhost:5005/dashboard` | Read-only presentation. The page polls `/api/status.json`. |
 
+## Xtream players
+
+A player with an Xtream login can use either port as its server, for example `http://localhost:5005`. It gets the channels, movies, series and catch-up of the source, whether that is an Xtream login or an M3U. **Any user name and password are accepted**, as the playlist has no login either. Keep both ports on a trusted network.
+
+Movies, episodes and catch-up do not pass through FFmpeg, the ring or recovery. The player's request goes to the provider, with the part of the file it asks for, and the answer comes back unchanged. Each takes a tuner for as long as it plays and 3 seconds more, or 30 seconds after the last piece of HLS. With all tuners in use the answer is 503 and the provider is not asked.
+
+One player with one title has one connection to the provider. A new request closes the one before it first. Players behind a reverse proxy on the same machine are told apart by `X-Forwarded-For`.
+
+Everyone who watches the same channel through the playlist or an Xtream login shares its tuner. One that joins starts about 10 seconds back.
+
 ## Direct
 
 Any client able to send HTTP headers and read MPEG-TS can use Direct. Enable it and disable both lineup integrations for a Direct-only deployment. Example request (replace the reserved example host):
