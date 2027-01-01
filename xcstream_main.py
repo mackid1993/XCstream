@@ -74,7 +74,7 @@ from xcstream.mux_telemetry import (
     TELEMETRY_FORMAT,
     TELEMETRY_PREFIX,
 )
-from xcstream.setup import config_display_name, setup_text, terminal_setup, setup_path, GuideVerificationError
+from xcstream.setup import config_display_name, setup_text, setup_validation_message, terminal_setup, setup_path, GuideVerificationError
 from xcstream.storage import application_data_dir, prepare_application_data
 from xcstream.terminal import TerminalProtection
 from wcwidth import wcswidth
@@ -975,6 +975,7 @@ class Config:
     provider_name: str = ""  # of this one, shown when there are others
     providers: list = field(default_factory=list)  # the others, see xcstream/providers.py
     player_password: str = field(default="", repr=False)  # see xcstream/login.py
+    player_user: str = ""  # chosen in place of the automatic user name, see xcstream/frontdoor.py
     own_ports: bool = False  # of one of the others: open ports besides those of the first
     dispatcharr_url: str = ""
     dispatcharr_token: str = field(default="", repr=False)
@@ -3815,7 +3816,7 @@ class EPGEngine:
             if reason:
                 if on_skip is not None:
                     on_skip(names.get(channel) or channel or "Unknown channel",
-                            meta["title"] or "Unknown programme", reason)
+                            meta["title"] or "Unknown program", reason)
                 continue
             groups.setdefault(channel, []).append((meta, elem))
         if not groups:
@@ -3952,10 +3953,10 @@ class EPGEngine:
             if report_channels and skipped:
                 for example in skip_examples:
                     log(example, "WARN", hud_silent=True)
-                log(f"EPG updated — {skipped} invalid programmes skipped", "WARN", hud_silent=True)
+                log(f"EPG updated — {skipped} invalid programs skipped", "WARN", hud_silent=True)
             if report_channels:
                 log(f"EPG updated — {duplicates} consolidated ({conflicts} conflicts), "
-                    f"{invalid_channels} channels and {skipped} programmes skipped",
+                    f"{invalid_channels} channels and {skipped} programs skipped",
                     "WARN", disk_silent=True)
             return len(payload)
         except Exception:
@@ -4222,7 +4223,7 @@ class EPGEngine:
                         parsed = EPGEngine._refresh_display_index(out_path)
                         display_index_signature = last_xml_signature
                         log(
-                            f"NOW AIRING index refreshed — {parsed} future/current programmes",
+                            f"NOW AIRING index refreshed — {parsed} future/current programs",
                             "NOTE",
                             hud_silent=True,
                         )
@@ -4495,7 +4496,7 @@ def _rename_pass_through(t: TunerSession, name: str) -> None:
         if t.status != PASS_THROUGH: return
         first = not t.pass_through_named
         t.channel_name, t.pass_through_named = str(name), True
-    if first: log(f"{t.tuner_id}: {name}  STARTED — straight from the provider", "INFO")
+    if first: log(f"{t.tuner_id}: {name}  STARTED", "INFO")
 
 def _audio_label(t: TunerSession) -> str:
     """AAC, or AAC+1 with a second track."""
@@ -4580,7 +4581,7 @@ class EmulatorState:
                 entry.update(_retry_key=key, _retry_at=now, _attempts=attempts,
                              _retry_enabled=CFG.recent_events_consolidation)
                 if attempts > 1:
-                    head, peer, tail = clean_display.rpartition(" (Peer ")
+                    head, peer, tail = clean_display.rpartition(" (player ")
                     entry["display_msg"] = (f"{head} · {attempts} attempts{peer}{tail}" if peer
                                             else f"{clean_display} · {attempts} attempts")
             if acquisition is None:
@@ -5018,8 +5019,8 @@ def _no_tuner_log_message(
     )
     peer = " ".join(str(peer_ip).split())
     return (
-        f"NO: {label} DENIED — Active: "
-        f"{max(0, int(occupied))}/{max(0, int(capacity))} (Peer {peer})"
+        f"{label} refused: {'the only tuner is' if capacity == 1 else f'all {capacity} tuners are'}"
+        f" in use (player {peer})"
     )
 
 
@@ -10514,7 +10515,7 @@ class XCstreamProxyHandler(BaseHTTPRequestHandler):
                     peer_ip,
                 )
                 log(event_message, "WARN", recent_key=(
-                    channel_id, event_message.rsplit(" — Active: ", 1)[0], peer_ip))
+                    channel_id, event_message.rsplit(" refused: ", 1)[0], peer_ip))
                 self._send_plain(503, b"ALL SLOTS BUSY")
                 return
 
@@ -10767,6 +10768,13 @@ def _terminal_metric_row(parts: list[str], columns: int) -> str:
             result.append(" " * left + DIM + "│" + RST + " " * (gap - 1 - left))
     return "  " + "".join(result)
 
+def _terminal_metrics_that_fit(parts: list[str], columns: int) -> list[str]:
+    """Leave out whole items where there is no room, so that no number is cut."""
+    for name in ("Sessions:", "Buffer:", "Absorbed:", "Recovered:"):
+        if sum(map(_terminal_width, parts)) + 3 * (len(parts) - 1) <= columns - 4: break
+        parts = [part for part in parts if name not in part]
+    return parts
+
 def _terminal_table_layout(columns: int) -> tuple[list[int], int]:
     """Reserve fixed fields, including the 16-cell progress gauge."""
     available = max(0, columns - 4)
@@ -10825,7 +10833,7 @@ def _terminal_table_lines(snaps: list[dict], columns: int) -> list[str]:
         playing = s.get("playing")
         if playing is not None:   # it has a page of its own
             color = _PAGE_COLOR[playing.page]
-            values[1:3] = [f"{color}● {playing.page} {RST}{DIM}{playing.page[0]}{RST}", color + elapsed + RST]
+            values[1:3] = [f"{color}● {playing.page}{RST}", color + elapsed + RST]
         elif s["status"] not in ("IDLE", "DEAD"):
             title = s["title"] if s["status"] in ("STREAMING", "STALLED", "OUTAGE") else ""
             codec = f'{s["vcodec"]}/{s["acodec"]}' if s["status"] not in ("TUNING", "PASS") or (s["vcodec"], s["acodec"]) != ("---", "---") else ""
@@ -10921,8 +10929,8 @@ def _read_login_info(number: int) -> None:
                 rows = rows + login.account(json.loads(ask.getresponse().read(1 << 20)))
             finally:
                 ask.close()
-    except Exception as exc:   # the page is only for looking; it says what it has
-        rows = rows + [("Account", f"No answer ({type(exc).__name__})")]
+    except Exception:   # the page is only for looking; it says what it has
+        rows = rows + [("Account", login.NO_ANSWER)]
     _login_info[number] = (time.monotonic(), rows)
 
 def _terminal_info_lines(number: int, columns: int) -> list[str]:
@@ -10931,15 +10939,21 @@ def _terminal_info_lines(number: int, columns: int) -> list[str]:
     if time.monotonic() - read > 60 and (_login_info_reader is None or not _login_info_reader.is_alive()):
         _login_info_reader = threading.Thread(target=_read_login_info, args=(number,), daemon=True, name="login-info")
         _login_info_reader.start()
-    width, lines = max(10, columns - 4), [""]
+    width, lines, labels = max(10, columns - 4), [""], max([14, *(len(label) for label, _ in rows)]) + 2
     for label, text in rows or [("", "One moment…")]:
         text = _display_text(text)
-        if 16 + len(text) <= width:
-            lines.append(f"  {DIM}{label:<16}{RST}{W}{text}{RST}")
+        if labels + len(text) <= width:
+            lines.append(f"  {DIM}{label:<{labels}}{RST}{W}{text}{RST}")
         else:   # a link is never cut off: it gets lines of its own
             lines.append(f"  {DIM}{label}{RST}")
             lines += [f"  {W}{text[i:i + width]}{RST}" for i in range(0, len(text), width)]
     return lines + ["", f"  {DIM}For your player. L goes back.{RST}"]
+
+def _terminal_keys_line(columns: int, pages: bool) -> str:
+    """The keys of this screen, or nothing where there is no room for them."""
+    keys = [*(["1-9 or ←→ provider"] if _hud_keys and _PROVIDERS is not None else []), *(["Tab next page"] if _hud_keys and pages else []), "Ctrl+C stop"]
+    text = "  " + " · ".join(keys)
+    return DIM + text + RST if len(text) <= columns else ""
 
 def _hud_key(pressed: str) -> bool:
     global _hud_page, _hud_provider
@@ -11021,7 +11035,15 @@ def terminal_hud_loop(screen: Optional[_Screen] = None) -> None:
         if not os.environ.get(providers.CHILD): log("Non-TTY environment detected — disabling terminal HUD", "NOTE")
         return
 
+    used = 0   # lines of the terminal
+
+    def print_keys(columns: int, pages: bool) -> None:
+        if used < shutil.get_terminal_size()[1]:
+            out.write("\r\033[2K" + _terminal_keys_line(columns, pages))
+
     def print_safe(line: str, max_w: int) -> None:
+        nonlocal used
+        used += 1
         text = _terminal_fit(line, min(max_w, _terminal_width(line)))
         out.write(f"\r\033[2K{text}{RST}\n")
 
@@ -11036,6 +11058,7 @@ def terminal_hud_loop(screen: Optional[_Screen] = None) -> None:
             actual_cols  = max(10, phys_cols)
             layout_cols  = actual_cols
 
+            used = 0
             if screen is None:
                 out.write("\033[H")
                 if _PROVIDERS is not None:
@@ -11050,7 +11073,11 @@ def terminal_hud_loop(screen: Optional[_Screen] = None) -> None:
                     continue
                 if _PROVIDERS is not None:
                     if _hud_provider > 1:
-                        out.write(_PROVIDERS.screen(_hud_provider, actual_cols, _hud_page) + "\033[J")
+                        text = _PROVIDERS.screen(_hud_provider, actual_cols, _hud_page)
+                        used += text.count("\n")
+                        out.write(text)
+                        print_keys(actual_cols, "Login Info" in text)
+                        out.write("\033[J")
                         out.flush()
                         if _hud_wait(CFG.hud_refresh_secs): break
                         continue
@@ -11083,6 +11110,8 @@ def terminal_hud_loop(screen: Optional[_Screen] = None) -> None:
             recovery_seconds = _total_recovery_seconds()
             with _lineup_lock:
                 lineup_n = len(UPSTREAM_LINEUP)
+            if health == "GREEN" and has_lineup(CFG) and not lineup_n:
+                h_dot, h_lbl = f"{cY}●{RST}", f"{cY}NO CHANNELS{RST}"
 
             absorbed_str = f"{W}{total_absorbed}{RST}"
             recovery_summary = _format_recovery_summary(
@@ -11094,7 +11123,7 @@ def terminal_hud_loop(screen: Optional[_Screen] = None) -> None:
             sysbar_parts = [
                 f"{h_dot} {h_lbl}",
                 *([f"{DIM}Lineup:{RST} {W}{lineup_n}{RST}"] if has_lineup(CFG) else []),
-                f"{DIM}Active:{RST} {W}{active_n}/{CFG.available_tuners}{RST}",
+                f"{DIM}Tuners in use:{RST} {W}{active_n}/{CFG.available_tuners}{RST}",
                 f"{DIM}◉ Absorbed:{RST} {absorbed_str}",
                 f"{DIM}↻ Recovered:{RST} {recovery_str}",
             ]
@@ -11106,8 +11135,8 @@ def terminal_hud_loop(screen: Optional[_Screen] = None) -> None:
             )
             page = "LIVE" if _PLAYERS is None else _hud_page if screen is None else screen.page
             if page != "LIVE":   # the others are about the live engine, which has no part in these
-                sysbar_parts = [f"{DIM}Lines in use:{RST} {W}{active_n}/{CFG.available_tuners}{RST}"]
-            print_safe(_terminal_metric_row(sysbar_parts, actual_cols), actual_cols)
+                sysbar_parts = [f"{DIM}Tuners in use:{RST} {W}{active_n}/{CFG.available_tuners}{RST}"]
+            print_safe(_terminal_metric_row(_terminal_metrics_that_fit(sysbar_parts, actual_cols), actual_cols), actual_cols)
 
             with _state.lock:
                 _raw_hud = []
@@ -11182,6 +11211,7 @@ def terminal_hud_loop(screen: Optional[_Screen] = None) -> None:
                 print_safe(f"  {DIM}Awaiting events…{RST}", actual_cols)
 
             if screen is not None: return
+            print_keys(actual_cols, _PLAYERS is not None)
             out.write("\033[J")
             out.flush()
             if _hud_wait(CFG.hud_refresh_secs):
@@ -11282,6 +11312,7 @@ def _build_status_dict() -> dict:
 
     return {
         "version":        VERSION,
+        "provider":       os.environ.get(providers.CHILD) or (CFG.provider_name or "Provider 1" if CFG.providers else ""),
         "update_available": _UPDATE_SERVICE.notification() if _UPDATE_SERVICE else None,
         "health":         health,
         "uptime":         _format_uptime(),
@@ -11316,7 +11347,8 @@ def _web_event_parts(message: str) -> list[str]:
     """Split established event labels for HTML isolation only; retain all text."""
     if not any(unicodedata.bidirectional(c) in ("R", "AL") for c in message):
         return [message]
-    match = re.match(r"^((?:T\d+|NO): )(.+?)(  \S.*| DENIED —.*)$", message)
+    match = (re.match(r"^()(.+)( refused: (?:all \d+ tuners are|the only tuner is) in use.*)$", message)
+             or re.match(r"^(T\d+: )(.+?)(  \S.*)$", message))
     if not match:
         return [message]
     prefix, label, operation = match.groups()
@@ -11353,6 +11385,8 @@ def _render_web_status_line(status: dict) -> str:
     health_label = {
         "GREEN": "NOMINAL", "YELLOW": "DEGRADED", "RED": "OUTAGE",
     }.get(status["health"], status["health"])
+    if status["health"] == "GREEN" and has_lineup(CFG) and not status["lineup_count"]:
+        health_color, health_label = "#d29922", "NO CHANNELS"
     absorbed_color = "#c9d1d9"
     lineup_markup = (
         f'<span class="sep">│</span><span class="compact-metric"><span class="dim">Lineup:</span> '
@@ -11390,10 +11424,14 @@ _WEB_CHROME_CSS = f"""
     .sysbar span{{display:inline-flex;align-items:center;gap:6px}}
     .sep{{color:#30363d}}
     .dim{{color:#8b949e}}
-    #health-lbl{{width:{HEALTH_LABEL_WIDTH}ch;white-space:pre}}
+    #health-lbl{{min-width:{HEALTH_LABEL_WIDTH}ch;white-space:pre}}
     .sysbar .compact-metric{{gap:1ch}}
 
 """
+
+def _web_title(status: dict) -> str:
+    """With the name of the provider when there are several."""
+    return f"XCstream v{VERSION}" + (f" · {status['provider']}" if status.get("provider") else "")
 
 def _render_web_header(status: dict) -> str:
     """Render the standalone title, top-right uptime and runtime metrics."""
@@ -11406,7 +11444,7 @@ def _render_web_header(status: dict) -> str:
                    f'target="_blank" rel="noopener noreferrer"{ "" if visible else " hidden"}>'
                    f'{html.escape("Update available: " + update_version + " ↗") if visible else ""}</a>')
     return (
-        f'<div class="titlebar"><div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap"><h1 id="product-title">XCstream v{VERSION}</h1>{update_link}</div>'
+        f'<div class="titlebar"><div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap"><h1 id="product-title">{html.escape(_web_title(status))}</h1>{update_link}</div>'
         f'<span class="uptime" id="header-uptime">↑ {html.escape(status.get("uptime", ""))}</span></div>{_render_web_status_line(status)}'
     )
 
@@ -11416,7 +11454,7 @@ def _web_status_script() -> str:
     return f"""
 function applyWebStatus(d,titleSuffix){{
   if(!d||!d.version)return;
-  const productTitle='XCstream v'+d.version;
+  const productTitle='XCstream v'+d.version+(d.provider?' · '+d.provider:'');
   document.title=productTitle+(titleSuffix||'');
   document.getElementById('product-title').textContent=productTitle;
   const notice=document.getElementById('update-notice');
@@ -11428,12 +11466,13 @@ function applyWebStatus(d,titleSuffix){{
     notice.textContent=valid?'Update available: '+u.version+' ↗':'';
     notice.href=valid?u.url:'';
   }}
-  const hc={{GREEN:'#3fb950',YELLOW:'#d29922',RED:'#f85149'}}[d.health]||'#8b949e';
-  const hl={{GREEN:'NOMINAL',YELLOW:'DEGRADED',RED:'OUTAGE'}}[d.health]||d.health;
+  const lineup=document.getElementById('sb-lineup');
+  const empty=d.health==='GREEN'&&lineup&&!d.lineup_count;
+  const hc=empty?'#d29922':{{GREEN:'#3fb950',YELLOW:'#d29922',RED:'#f85149'}}[d.health]||'#8b949e';
+  const hl=empty?'NO CHANNELS':{{GREEN:'NOMINAL',YELLOW:'DEGRADED',RED:'OUTAGE'}}[d.health]||d.health;
   document.getElementById('health-dot').style.color=hc;
   document.getElementById('health-lbl').style.color=hc;
   document.getElementById('health-lbl').textContent=hl.padEnd({HEALTH_LABEL_WIDTH},' ');
-  const lineup=document.getElementById('sb-lineup');
   if(lineup)lineup.textContent=String(d.lineup_count);
   document.getElementById('sb-active').textContent=d.active_tuners+'/'+d.total_tuners;
   const absorbed=document.getElementById('sb-absorbed');
@@ -11550,7 +11589,7 @@ def _render_dashboard() -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>XCstream v{VERSION}</title>
+  <title>{html.escape(_web_title(d))}</title>
   <style>
     *{{box-sizing:border-box;margin:0;padding:0}}
     body{{background:#0d1117;color:#c9d1d9;font-family:'JetBrains Mono','Consolas','Courier New',monospace;font-size:13px;padding:20px 24px;min-height:100vh;display:flex;flex-direction:column}}
@@ -12184,8 +12223,9 @@ def _urls_of_first(config: Config, path: Path) -> list[tuple[str, str]]:
     """The usual ones, and how to sign in to each provider when there are several."""
     urls = _media_server_urls(config)
     if not (has_lineup(config) and config.standard_m3u_enabled): return urls
-    people = [(config.provider_name or "Provider 1", frontdoor.first_user(config), _player_word(path, config))]
-    people += [(p["name"], name, _player_word(providers.settings(path, p["folder"]))) for p, name in zip(config.providers, frontdoor.user_names(config.providers))]
+    specs = providers.with_users(path, config.providers)
+    people = [(config.provider_name or "Provider 1", frontdoor.first_user(config, specs), _player_word(path, config))]
+    people += [(p["name"], name, _player_word(providers.settings(path, p["folder"]))) for p, name in zip(specs, frontdoor.user_names(specs))]
     return urls + frontdoor.logins(urls[-1][1].removesuffix("/dashboard"), people)
 
 def _player_word(path: Path, config: Optional[Config] = None) -> str:
@@ -12196,10 +12236,12 @@ def _player_word(path: Path, config: Optional[Config] = None) -> str:
 
 def _urls_of_other(main_path: Path, folder: str, config: Config) -> list[tuple[str, str]]:
     main = Config.load(str(main_path), strict=True)
-    name = next((n for p, n in zip(main.providers, frontdoor.user_names(main.providers)) if p["folder"] == folder), folder)
+    specs = [dict(p, user=config.player_user) if p["folder"] == folder else p for p in providers.with_users(main_path, main.providers)]
+    name = next((n for p, n in zip(specs, frontdoor.user_names(specs)) if p["folder"] == folder), folder)
     urls = frontdoor.links(_media_server_urls(main)[-1][1].removesuffix("/dashboard"), name, _player_word(providers.settings(main_path, folder), config),
                            lists=has_lineup(config) and config.standard_m3u_enabled, guide=has_guide(config))
-    return urls + (_media_server_urls(config) if config.own_ports else [])
+    shared = dict(urls)
+    return urls + ([(f"{label}, own port" if label in shared else label, url) for label, url in _media_server_urls(config)] if config.own_ports else [])
 
 def _setup_validator(main_path: Path, folder: str = ""):
     """The usual checks, and that no two providers have the same port. `folder`: of the one in Setup, not the first."""
@@ -12219,8 +12261,11 @@ def _setup_validator(main_path: Path, folder: str = ""):
                 raise ValueError(f"Port {port} is used by another provider. Choose another one in Network.")
     return validate
 
-def _setup_other_provider(main_path: Path, name: str, folder: str, kwargs: dict) -> None:
-    """The same Setup for one of the other providers. It starts from what is not about the provider."""
+_UNREAD = "{} cannot be read. Saving here replaces it. {} leaves it as it is."
+
+def _setup_other_provider(main_path: Path, name: str, folder: str, kwargs: dict, added: bool = False) -> dict:
+    """The same Setup for one of the other providers, which begins with its page. It starts from what is not about the
+    provider. Returns what the list of providers says and shows then. One that was just `added` and is not saved is dropped."""
     main = Config.load(str(main_path), strict=True, environment=False)
     path = providers.settings(main_path, folder)
     providers.make_home(main_path, folder)
@@ -12233,8 +12278,24 @@ def _setup_other_provider(main_path: Path, name: str, folder: str, kwargs: dict)
     if not exists:
         current = providers.new_settings(main, main_path, folder)
     current.own_ports = frontdoor.own_in(path)
-    terminal_setup(current, path, _setup_validator(main_path, folder), provider=name,
-                   **{**kwargs, "first_run": not exists, "endpoint_urls": lambda c: _urls_of_other(main_path, folder, c)})
+    done: dict = {}
+    try:
+        terminal_setup(current, path, _setup_validator(main_path, folder), provider=name, outcome=done,
+                       entry=dict(main=main, main_path=main_path, folder=folder, added=added),
+                       **{**kwargs, "first_run": False, "endpoint_urls": lambda c: _urls_of_other(main_path, folder, c),
+                          "unread": _UNREAD.format(path.name, "Q") if path.is_file() and not exists else ""})
+    finally:
+        if added and not path.is_file():
+            main = Config.load(str(main_path), strict=True, environment=False)
+            replace(main, providers=[p for p in main.providers if p["folder"] != folder]).write_to(main_path, preserve_unknown=True)
+            for empty in (path.parent / "buffer", path.parent, path.parent.parent):   # so that its name is free again
+                try: empty.rmdir()
+                except OSError: break
+    if added and not path.is_file(): return dict(message=f"{name} was not added.")
+    if not done.get("removed"): return dict(message="", saved=done.get("saved"))
+    main = Config.load(str(main_path), strict=True, environment=False)
+    return dict(message=f"{name} is removed when you save. Its settings stay in providers/{folder}.",
+                candidate=replace(main, providers=[p for p in main.providers if p["folder"] != folder]))
 
 def _use_coaxial(current: Config, path: Path) -> Config:
     """Coaxial can have another port, login, name or number of lines since the last start, so it is asked before
@@ -12244,7 +12305,7 @@ def _use_coaxial(current: Config, path: Path) -> Config:
     child = os.environ.get(providers.CHILD)
     found = providers.all_settings(os.environ.get(providers.FIRST, path) if child else path)
     answer, own, changes, _COAXIAL_SAID = coaxial.at_start(current, providers.coaxial_names(found, path.parent.name if child else ""),
-                                                              os.environ.get("XC_COAXIAL_PASSWORD", ""))
+                                                              os.environ.get("XC_COAXIAL_PASSWORD", ""), first=not child)
     _COAXIAL_GONE = answer is not None and own is None
     if answer and not child:
         names, new = providers.follow_coaxial(current, path, answer, own)
@@ -12274,23 +12335,27 @@ def _load_launch_config(args, *, interactive: Optional[bool] = None, input_fn=No
     bootstrap = bootstrap or not args.setup and not again and not path.exists() and "XC_COAXIAL" in os.environ  # Setup has nothing to ask then
     if not exists and not args.setup and (headless or not is_terminal) and not bootstrap:
         raise ValueError("Missing or invalid XCstream.json; use --setup in a terminal or supply --config")
-    current = None
+    current, unread = None, ""
     invalid = not exists and not bootstrap
     if exists and not args.setup and not again:
         try:
             current = _use_coaxial(Config.load(str(path), strict=True), path)
             _validate_service_config(current)
-        except ValueError:
+        except ValueError as exc:
             if headless or not is_terminal:
                 raise
             invalid = True
+            reason = setup_validation_message(redact_sensitive_text(str(exc))).rstrip(".")
+            unread = f"{path.name} cannot be used: {reason}. Correct it here. Ctrl+C leaves it as it is."
     if args.setup or again or (invalid and is_terminal and not headless):
         try:
             if not exists and providers.listed(path): raise ValueError("XCstream.json cannot be read")
+            if not exists and path.is_file(): raise ValueError("it is no JSON with settings")
             current = Config.load(str(path), strict=True, environment=False) if exists else Config()
         except ValueError as exc:
-            if providers.listed(path): raise ValueError(f"{str(exc).rstrip('.')}. It has several providers, so correct it by hand: {path}") from None   # saving would lose them
-            current = Config()
+            if providers.listed(path): raise ValueError(f"{str(exc).rstrip('.')}. It has several providers, and XCstream did not start, so that none is lost. "
+                                                            f"Put the last good copy in its place ({path.name}.bak in the same folder), or correct it by hand: {path}") from None
+            current, unread = Config(), _UNREAD.format(path.name, "Q" if args.setup else "Ctrl+C")
         kwargs = {"palette": {"title": B + cC, "banner": DIM, "heading": cC, "success": cG,
                               "notice": DIM, "value": W, "warning": cY, "reset": RST}, "restart_notice": args.setup or again and exists,
                   "first_run": not args.setup, "qualify_tools": _qualify_setup_media_tools,
@@ -12305,18 +12370,29 @@ def _load_launch_config(args, *, interactive: Optional[bool] = None, input_fn=No
         if again and exists:   # as from the menu of Setup
             terminal_setup(Config(), path, _setup_validator(path), **kwargs, fresh=current)
             return Config.load(str(path), strict=True, environment=False), True
+        before, at = current, None
         while True:
             others = {} if args.setup and not os.environ.get(providers.CHILD) else None
-            candidate = terminal_setup(current, path, _setup_validator(path), others=others, **kwargs)
+            try:
+                candidate = terminal_setup(current, path, _setup_validator(path), others=others, at=at, unread=unread, **kwargs)
+            except KeyboardInterrupt as exc:
+                exc.saved = at and at.get("saved")
+                raise
             if not others: break
             if others.get("again"):   # nothing is written until it is saved, so leaving it changes nothing
                 done = {}
                 terminal_setup(Config(), path, _setup_validator(path), **{**kwargs, "first_run": True}, fresh=current, outcome=done)
-                current = Config.load(str(path), strict=True, environment=False)
-                if done.get("saved"): return current, True
+                if done.get("saved"): return Config.load(str(path), strict=True, environment=False), True
+                at = None
                 continue
-            _setup_other_provider(path, others["name"], others["folder"], kwargs)
+            unread, was = "", at and at.get("saved")
+            try:
+                at = _setup_other_provider(path, others["name"], others["folder"], kwargs, others.get("added", False))
+            except KeyboardInterrupt as exc:
+                exc.saved = was or Config.load(str(path), strict=True, environment=False) != before
+                raise
             current = Config.load(str(path), strict=True, environment=False)
+            at["saved"] = was or at.get("saved") or current != before
         if candidate is None: return current, True
         if args.setup:
             return candidate, True
@@ -12410,9 +12486,9 @@ if __name__ == "__main__":
     try:
         CFG, _setup_only = _load_launch_config(args,
             interactive=False if os.environ.get('XCSTREAM_UPDATE_CHILD') else None)
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as exc:
         _setup_interrupting = True
-        print("\n" + setup_text("Setup cancelled.", W, reset=RST), flush=True)
+        print("\n" + setup_text("Setup closed." + ("" if getattr(exc, "saved", False) else " Nothing was saved."), W, reset=RST), flush=True)
         raise SystemExit(130) from None
     except (ValueError, OSError, EOFError) as exc:
         print(f"[FAIL] Configuration: {redact_sensitive_text(str(exc))}", file=sys.stderr)
@@ -12425,6 +12501,8 @@ if __name__ == "__main__":
 
     if not CFG.player_password:
         CFG = replace(CFG, player_password=login.keep(_ACTIVE_CONFIG_PATH, APP_DATA_DIR))
+    if CFG.providers:   # not one that leads to another provider, also when it comes from the name
+        CFG = replace(CFG, player_user=frontdoor.first_user(CFG, providers.with_users(_ACTIVE_CONFIG_PATH, CFG.providers)))
 
     if not _acquire_instance_lock():
         print("[FAIL] Another XCstream instance owns this user/session, or the instance lock is unavailable.", file=sys.stderr)
@@ -12698,7 +12776,7 @@ if __name__ == "__main__":
             )
 
     _PROXY_HTTPD = _PROXY_HTTPD or _QuietServer((CFG.server_host, CFG.proxy_port), XCstreamProxyHandler)
-    _front_door = frontdoor.FrontDoor(CFG.providers, _PROVIDERS.all, (CFG.proxy_port, CFG.dashboard_port), get_public_host) if _PROVIDERS else None
+    _front_door = frontdoor.FrontDoor(providers.with_users(_ACTIVE_CONFIG_PATH, CFG.providers), _PROVIDERS.all, (CFG.proxy_port, CFG.dashboard_port), get_public_host) if _PROVIDERS else None
     if _front_door: _front_door.open(_PROXY_HTTPD)
     elif os.environ.get(providers.CHILD): _PROXY_HTTPD.socket.listen(frontdoor.WAITING)   # all players come from there
     if APP.start_worker("proxy-http", _PROXY_HTTPD.serve_forever) is None:
@@ -12709,13 +12787,16 @@ if __name__ == "__main__":
     if APP.start_worker("dashboard-http", _WEB_HTTPD.serve_forever) is None:
         raise RuntimeError("shutdown began before the dashboard listener could start")
 
+    # Players reach another provider through the first one, so its links would lead nowhere.
+    _links_lead_here = not os.environ.get(providers.CHILD) or frontdoor.own_in(_ACTIVE_CONFIG_PATH)
     m3u_host = get_public_host()
-    log(f"Proxy     → http://{m3u_host}:{CFG.proxy_port}", "NOTE", hud_silent=True, xcstream_owned_endpoint=True)
-    log(f"Dashboard → http://{m3u_host}:{CFG.dashboard_port}/dashboard", "NOTE", hud_silent=True, xcstream_owned_endpoint=True)
-    if CFG.standard_m3u_enabled and has_lineup(CFG):
-        log(f"M3U       → http://{m3u_host}:{CFG.dashboard_port}/playlist.m3u", "NOTE", hud_silent=True, xcstream_owned_endpoint=True)
-    if has_guide(CFG):
-        log(f"EPG XML   → http://{m3u_host}:{CFG.dashboard_port}/epg.xml", "NOTE", hud_silent=True, xcstream_owned_endpoint=True)
+    if _links_lead_here:
+        log(f"Proxy     → http://{m3u_host}:{CFG.proxy_port}", "NOTE", hud_silent=True, xcstream_owned_endpoint=True)
+        log(f"Dashboard → http://{m3u_host}:{CFG.dashboard_port}/dashboard", "NOTE", hud_silent=True, xcstream_owned_endpoint=True)
+        if CFG.standard_m3u_enabled and has_lineup(CFG):
+            log(f"M3U       → http://{m3u_host}:{CFG.dashboard_port}/playlist.m3u", "NOTE", hud_silent=True, xcstream_owned_endpoint=True)
+        if has_guide(CFG):
+            log(f"EPG XML   → http://{m3u_host}:{CFG.dashboard_port}/epg.xml", "NOTE", hud_silent=True, xcstream_owned_endpoint=True)
     while not APP.wait(3600.0):
         pass
     ironclad_exit(_PENDING_SIGNAL_EXIT or None)
