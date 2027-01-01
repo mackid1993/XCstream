@@ -1,4 +1,4 @@
-# XCstream v0.10.0-beta
+# XCstream v0.10.0-beta.fork.34
 
 This beta reduces the CPU cost of observing MPEG-TS timing and separates provider authentication from catalog usability. Keep a backup of your configuration before upgrading. Source and guide health remain independent. A working provider connection does not guarantee that every channel will play.
 

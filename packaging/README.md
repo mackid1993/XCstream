@@ -1,4 +1,4 @@
-# XCstream v0.10.0-beta
+# XCstream v0.10.0-beta.fork.34
 
 Extract the entire package into a writable installation directory. Keep bin beside the executable, and retain _internal on Linux. Launch from a terminal to complete Setup. Use --setup to edit an existing configuration or --headless --config PATH for a configured service.
 
