@@ -12445,9 +12445,10 @@ if __name__ == "__main__":
 
     # Informational discovery only; never runs in Setup or during module import.
     # Reuse the existing shutdown fence without adding signal/recovery behavior.
-    from xcstream.update_catalog import native_target
     from xcstream.update_service import UpdateService
-    _UPDATE_SERVICE = UpdateService(VERSION, None if os.environ.get(providers.CHILD) else native_target(_platform_mod.system(), _platform_mod.machine()),
+    # This fork is not one of the author's signed releases, so it never looks for
+    # those: without a target the service stays idle. Get updates from the fork.
+    _UPDATE_SERVICE = UpdateService(VERSION, None,
                                     application_data_dir() / 'updates' / 'metadata',
                                     stop=APP.shutdown_event)
 

@@ -61,7 +61,7 @@ def install(target, destination, architecture):
         result = subprocess.run([str(output), '-version'], capture_output=True, text=True,
                                 errors='replace', timeout=30, check=True)
         version = result.stdout.splitlines()[0]
-        if not version.startswith(path.stem + ' version 7.1.3'):
+        if not version.startswith(path.stem + ' version ' + manifest['release'].split('-')[0]):
             raise ValueError('Unexpected media tool identity/release')
         tools[path.stem] = dict(filename='bin/' + path.name, sha256=sha256(output),
                                architecture=actual_arch, version=version)

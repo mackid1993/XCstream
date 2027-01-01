@@ -77,7 +77,7 @@ class PackageVerificationTests(unittest.TestCase):
         pins=json.loads((release.ROOT/'packaging/media-dependencies.json').read_text())
         self.assertEqual(len(pins['targets']),6)
         for filename, checksum in pins['targets'].values():
-            self.assertIn('7.1.3-4_portable_',filename)
+            self.assertIn(pins['release'] + '_portable_',filename)
             self.assertEqual(len(checksum),64)
             int(checksum,16)
 

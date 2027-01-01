@@ -1,14 +1,14 @@
 # FFmpeg / ffprobe
 
-Unmodified standalone executables from Jellyfin FFmpeg 7.1.3-4, GPL variant.
+Unmodified standalone executables from Jellyfin FFmpeg 8.1.4-1, GPL variant.
 Copyright belongs to the FFmpeg authors and incorporated library authors.
 XCstream invokes these as separate subprocesses, not linked libraries.
 
 Publisher release and exact platform downloads:
-https://github.com/jellyfin/jellyfin-ffmpeg/releases/tag/v7.1.3-4
+https://github.com/jellyfin/jellyfin-ffmpeg/releases/tag/v8.1.4-1
 
 Corresponding upstream source, patches, dependency recipes and build instructions:
-https://github.com/jellyfin/jellyfin-ffmpeg/tree/v7.1.3-4
+https://github.com/jellyfin/jellyfin-ffmpeg/tree/v8.1.4-1
 
 The upstream COPYING files describe GPL/LGPL components and exceptions.
 Run bin/ffmpeg -L and bin/ffmpeg -buildconf for the exact executable's licensing

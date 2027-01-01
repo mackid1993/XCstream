@@ -17,7 +17,7 @@ Choose the ZIP for the **operating system and architecture running XCstream**, n
 
 ## Run from source
 
-Use CPython 3.14, a writable checkout and a matched FFmpeg/ffprobe pair. Source checkouts contain no media binaries. The reference pair is Jellyfin FFmpeg 7.1.3-4; see the [platform pins](../packaging/media-dependencies.json). Put the two executables in `bin/` beside the launcher, or on PATH. Linux needs a suitable installed font such as DejaVu Sans. XCstream tests capabilities, not just executable names.
+Use CPython 3.14, a writable checkout and a matched FFmpeg/ffprobe pair. Source checkouts contain no media binaries. The reference pair is Jellyfin FFmpeg 8.1.4-1; see the [platform pins](../packaging/media-dependencies.json). Put the two executables in `bin/` beside the launcher, or on PATH. Linux needs a suitable installed font such as DejaVu Sans. XCstream tests capabilities, not just executable names.
 
 From the source root, on macOS or Linux:
 
